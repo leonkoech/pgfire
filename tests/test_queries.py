@@ -154,7 +154,13 @@ def test_select_rejects_dotted_paths(db):
 def test_where_accepts_fieldfilter_kwarg(db):
     """Firestore's newer .where(filter=FieldFilter(...)) form (used across the
     app's storage.py modules) must work, not just positional field/op/value."""
-    from google.cloud.firestore_v1.base_query import FieldFilter
+    class FieldFilter:
+        # Stand-in for google.cloud.firestore_v1.base_query.FieldFilter:
+        # pgfire duck-types it (.field_path/.op_string/.value), so CI
+        # doesn't need google-cloud-firestore installed.
+        def __init__(self, field_path, op_string, value):
+            self.field_path, self.op_string, self.value = field_path, op_string, value
+
     db.collection("test_users").document("a").set({"user_type": "patient", "n": 1})
     db.collection("test_users").document("b").set({"user_type": "admin", "n": 2})
     got = {s.id for s in db.collection("test_users")

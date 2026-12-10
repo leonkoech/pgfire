@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.7
+
+- **`set(data, merge=True)` now deep-merges nested maps, like Firestore.**
+  It was a shallow `data || new`, so `set({"profile": {"status": "x"}},
+  merge=True)` replaced the whole `profile` map and dropped its other keys.
+  Code written for Firestore expects a key-by-key merge. Non-empty maps
+  now merge recursively; scalars, lists and empty maps still replace. This
+  also covers merge writes with field transforms and `WriteBatch.set(...,
+  merge=True)`.
+- `update()` is unchanged: as in Firestore, a top-level map value replaces
+  the whole map.
+
 ## 0.1.6
 
 - **`where(filter=FieldFilter(...))`** - support Firestore's newer keyword form

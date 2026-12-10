@@ -149,12 +149,15 @@ class DocumentRef:
 
         update_params: list = []
         if merge and ops:
-            data_expr, update_params = _merge_with_transforms_sql(self._table, plain, ops)
+            data_expr, update_params = _merge_with_transforms_sql(self._table, plain, ops, deep=True)
+            merge_clause_parts = [f"data = {data_expr}"]
+        elif merge:
+            # Deep merge, like Firestore's set(merge=True): nested maps are
+            # merged key by key, so {"a": {"b": 1}} keeps a's other keys.
+            data_expr, update_params = _deep_merge_sql(f'"{self._table}".data', [], plain)
             merge_clause_parts = [f"data = {data_expr}"]
         else:
-            merge_clause_parts = [
-                f'data = "{self._table}".data || EXCLUDED.data' if merge else "data = EXCLUDED.data"
-            ]
+            merge_clause_parts = ["data = EXCLUDED.data"]
         for col in ts_updates:
             merge_clause_parts.append(f"{col} = EXCLUDED.{col}")
 
@@ -222,11 +225,33 @@ def _split_fields(data: dict) -> tuple:
     return plain, ops
 
 
-def _merge_with_transforms_sql(table: str, plain: dict, ops: dict) -> tuple:
+def _deep_merge_sql(base: str, base_params: list, patch: dict) -> tuple:
+    """SQL expression (+ params, in text order) for `patch` deep-merged
+    into the JSONB value `base`, with Firestore set(merge=True) semantics:
+    a non-empty map merges key by key into the existing map; anything else
+    (scalars, lists, empty maps) replaces the existing value. A missing or
+    non-object `base` counts as an empty map. `base_params` are the params
+    of `base`'s own placeholders."""
+    obj = f"(CASE WHEN jsonb_typeof({base}) = 'object' THEN {base} ELSE '{{}}'::jsonb END)"
+    params = list(base_params) * 2
+    flat = {k: v for k, v in patch.items() if not (isinstance(v, dict) and v)}
+    nested = {k: v for k, v in patch.items() if isinstance(v, dict) and v}
+    sql = f"({obj} || %s::jsonb)"
+    params.append(json.dumps(flat, default=json_default))
+    for key, value in nested.items():
+        child_sql, child_params = _deep_merge_sql(f"({base} -> %s)", list(base_params) + [key], value)
+        sql = f"({sql} || jsonb_build_object(%s, {child_sql}))"
+        params += [key] + child_params
+    return sql, params
+
+
+def _merge_with_transforms_sql(table: str, plain: dict, ops: dict, deep: bool = False) -> tuple:
     """SQL expression (+ params, in text order) for the existing row's new
     `data` in a merge write that carries field transforms. Everything is
     one expression inside the upsert, so it's atomic like Firestore's
-    server-side transforms."""
+    server-side transforms. deep=True (set(merge=True)) deep-merges nested
+    maps in `plain`; update() keeps Firestore's update() semantics, where a
+    top-level map value replaces the whole map."""
     from .transforms import dedupe
 
     old = f'"{table}".data'
@@ -242,7 +267,11 @@ def _merge_with_transforms_sql(table: str, plain: dict, ops: dict) -> tuple:
         emit(f"(CASE WHEN jsonb_typeof({old}->%s) = 'array' THEN {old}->%s ELSE '[]'::jsonb END)", key, key)
 
     pair_count, deletes = 0, []
-    emit(f"(({old} || %s::jsonb)", json.dumps(plain, default=json_default))
+    if deep:
+        merged_sql, merged_params = _deep_merge_sql(old, [], plain)
+        emit(f"({merged_sql}", *merged_params)
+    else:
+        emit(f"(({old} || %s::jsonb)", json.dumps(plain, default=json_default))
     for key, (k, value) in ops.items():
         if k == "delete":
             deletes.append(key)

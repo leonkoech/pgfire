@@ -34,7 +34,7 @@ Plain (non-generated) timestamp columns — e.g. `created_at`, `session_date` �
 ## What's implemented
 
 - `db.collection(name)` / `.document(id)` — chainable refs, matching Firestore's shape
-- `.get()` / `.set(data, merge=False)` / `.update(data)` / `.delete()` — `update()` raises `pgfire.NotFound` on a missing document, like Firestore
+- `.get()` / `.set(data, merge=False)` / `.update(data)` / `.delete()` — `set(merge=True)` deep-merges nested maps and `update()` replaces a top-level map, both as in Firestore; `update()` raises `pgfire.NotFound` on a missing document, like Firestore
 - Field transforms: `Increment`, `ArrayUnion`, `ArrayRemove`, `SERVER_TIMESTAMP`, `DELETE_FIELD` — pgfire's own, **or google-cloud-firestore's** (recognized by duck-typing, no dependency), so `firestore.Increment(1)` code runs unchanged. Applied atomically in the same SQL statement as the write.
 - `.where(field, op, value)` with `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `array_contains`, `array_contains_any` — chainable, `AND`-combined
 - `.order_by(field, direction)`, `.limit(n)`, `.select([fields])` (projection)
